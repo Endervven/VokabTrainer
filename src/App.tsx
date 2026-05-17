@@ -12,6 +12,7 @@ import SetView from './components/SetView';
 import CreateSet from './components/CreateSet';
 import PrintTestModal from './components/PrintTestModal';
 import Dashboard from './components/Dashboard';
+import StudySessionView from './components/StudySessionView';
 import { motion } from 'motion/react';
 import RicoMascot2D from './components/RicoMascot2D';
 import { GoogleGenAI, Type } from "@google/genai";
@@ -26,7 +27,9 @@ export default function App() {
   const [allVocab, setAllVocab] = useState<any[]>([]);
   const [isCreating, setIsCreating] = useState(false);
   const [isPrinting, setIsPrinting] = useState(false);
+  const [isStudySessionActive, setIsStudySessionActive] = useState(false);
   const [studyPlan, setStudyPlan] = useState('');
+  const [studySession, setStudySession] = useState<any[] | null>(null);
   const [isGeneratingPlan, setIsGeneratingPlan] = useState(false);
   const [smartQuiz, setSmartQuiz] = useState<any>(null);
   const [isGeneratingQuiz, setIsGeneratingQuiz] = useState(false);
@@ -36,6 +39,35 @@ export default function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [searchQuery, setSearchQuery] = useState('');
   
+  const [gamification, setGamification] = useState({
+      streak: 0,
+      lastStudiedDate: '', // YYYY-MM-DD
+      badges: [] as string[],
+      dailyChallenge: { description: 'Master 5 terms to get a badge!', completed: false }
+  });
+
+  const updateStudyActivity = () => {
+      const today = new Date().toISOString().split('T')[0];
+      if (gamification.lastStudiedDate === today) return; // Already studied today
+
+      const yesterday = new Date();
+      yesterday.setDate(yesterday.getDate() - 1);
+      const yesterdayStr = yesterday.toISOString().split('T')[0];
+      
+      let newStreak = gamification.streak;
+      if (gamification.lastStudiedDate === yesterdayStr) {
+          newStreak += 1;
+      } else {
+          newStreak = 1;
+      }
+      
+      setGamification(prev => ({
+          ...prev,
+          streak: newStreak,
+          lastStudiedDate: today
+      }));
+  };
+
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const generateStudyPlan = async () => {
@@ -43,14 +75,31 @@ export default function App() {
       setIsGeneratingPlan(true);    
       try {
           const terms = await getPersonalizedStudyPlan(user.uid, savedSets);
-          // Analyze with AI
           const response = await ai.models.generateContent({
                model: "gemini-3-flash-preview",
-               contents: [{ text: `Analyze these vocabulary items and their SRS data (nextReview, repetitions, isKnown). Create a personalized study plan for today. Highlight which terms need review most. Only return a short, motivating study plan. Terms: ${JSON.stringify(terms.map((t: any) => ({term: t.term, definition: t.definition, srs: t.srsData})))}` }]
+               contents: [{ text: `Analysiere diese Begriffe und ihren SRS-Status. 
+Erstelle einen Lernplan im folgenden JSON-Format:
+{
+  "planDescription": "string (motivierende Beschreibung)",
+  "exercises": [
+    {
+      "question": "string",
+      "answer": "string",
+      "type": "flashcard" | "typing" | "mcq",
+      "setId": "string"
+    }
+  ]
+}
+Antworte nur als JSON auf Deutsch. Begriffe: ${JSON.stringify(terms.slice(0, 10).map((t: any) => ({term: t.term, definition: t.definition, srs: t.srsData, setId: t.setId})))}` }],
+               config: { responseMimeType: "application/json" }
           });
-          setStudyPlan(response.text || "You are doing great! Keep reviewing your sets.");
+          const plan = JSON.parse(response.text || "{}");
+          console.log("Generated Plan:", plan);
+          setStudyPlan(plan.planDescription || "Zeit zum Lernen!");
+          setStudySession(Array.isArray(plan.exercises) ? plan.exercises : []);
       } catch (e) {
-          setStudyPlan("Couldn't generate plan. Keep studying!");
+          setStudyPlan("Lernplan konnte nicht generiert werden. Lerne weiter!");
+          setStudySession([]);
       } finally {
           setIsGeneratingPlan(false);
       }
@@ -207,12 +256,17 @@ export default function App() {
             FlexiVocab
         </h1>
         {user && (
-            <div className='flex gap-2 bg-slate-100 dark:bg-zinc-800 p-2 rounded-2xl'>
-                <button onClick={() => setActiveTab('sets')} className={`flex items-center gap-2 px-6 py-3 rounded-xl transition-all ${activeTab === 'sets' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'}`}><Database size={18}/>Sets</button>
-                <button onClick={() => setActiveTab('dashboard')} className={`flex items-center gap-2 px-6 py-3 rounded-xl transition-all ${activeTab === 'dashboard' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'}`}><LayoutDashboard size={18}/>Dashboard</button>
-            </div>
+                <div className='flex gap-2 bg-slate-100 dark:bg-zinc-800 p-2 rounded-2xl'>
+                    <button onClick={() => setActiveTab('sets')} className={`flex items-center gap-2 px-6 py-3 rounded-xl transition-all ${activeTab === 'sets' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'}`}><Database size={18}/>Sets</button>
+                    <button onClick={() => setActiveTab('dashboard')} className={`flex items-center gap-2 px-6 py-3 rounded-xl transition-all ${activeTab === 'dashboard' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'}`}><LayoutDashboard size={18}/>Dashboard</button>
+                </div>
         )}
         <div className='flex items-center gap-4'>
+            {studySession && (
+                        <button onClick={() => setIsStudySessionActive(true)} className="bg-emerald-600 text-white px-4 py-2 rounded-xl font-medium flex items-center gap-2 hover:bg-emerald-700 animate-pulse">
+                            <Sparkles size={16} /> Starten ({studySession.length})
+                        </button>
+            )}
             <button onClick={toggleTheme} className="p-3 rounded-full bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400">
                 {theme === 'light' ? <Moon size={20} /> : <Sun size={20} />}
             </button>
@@ -220,30 +274,33 @@ export default function App() {
                 <Printer size={20} />
             </button>
             {!user ? (
-                <button onClick={signIn} className="flex items-center gap-2 rounded-2xl bg-indigo-600 px-6 py-3 text-white hover:bg-indigo-700 transition-all shadow-md"><LogIn size={18}/> Sign In</button>
-            ) : (
-                <div className='flex items-center gap-4'>
-                    <span className='text-sm text-slate-500 dark:text-zinc-500'>{user.email}</span>
-                    <button onClick={() => auth.signOut()} className="text-sm text-indigo-600 dark:text-indigo-400 font-medium">Sign Out</button>
-                </div>
+                    <button onClick={signIn} className="flex items-center gap-2 rounded-2xl bg-indigo-600 px-6 py-3 text-white hover:bg-indigo-700 transition-all shadow-md"><LogIn size={18}/> Anmelden</button>
+                ) : (
+                    <div className='flex items-center gap-4'>
+                        <span className='text-sm text-slate-500 dark:text-zinc-500'>{user.email}</span>
+                        <button onClick={() => auth.signOut()} className="text-sm text-indigo-600 dark:text-indigo-400 font-medium">Abmelden</button>
+                    </div>
             )}
         </div>
       </header>
+      {isStudySessionActive && studySession && (
+          <StudySessionView sessionExercises={studySession} onFinish={() => setIsStudySessionActive(false)} aiAgent={ai} />
+      )}
 
 
       {activeSet ? (
           <SetView set={activeSet} vocab={activeSetVocab} onBack={() => { setActiveSet(null); localStorage.removeItem('activeSetId'); if(user) fetchSets(user.uid); }} />
       ) : activeTab === 'dashboard' ? (
-          <Dashboard savedSets={savedSets} vocabData={allVocab} studyPlan={studyPlan} generateStudyPlan={generateStudyPlan} isGeneratingPlan={isGeneratingPlan} generateSmartQuiz={generateSmartQuiz} isGeneratingQuiz={isGeneratingQuiz} />
+          <Dashboard savedSets={savedSets} vocabData={allVocab} studyPlan={studyPlan} studySession={studySession} generateStudyPlan={generateStudyPlan} isGeneratingPlan={isGeneratingPlan} generateSmartQuiz={generateSmartQuiz} isGeneratingQuiz={isGeneratingQuiz} gamification={gamification} />
       ) : isCreating ? (
           <CreateSet userId={user?.uid || ''} onCreated={() => { setIsCreating(false); if(user) fetchSets(user.uid); }} onCancel={() => setIsCreating(false)} />
       ) : (
           <div className="w-full">
             <div className='flex justify-between items-center mb-6'>
-                <h2 className="text-2xl font-bold">Your Sets</h2>
+                <h2 className="text-2xl font-bold">Deine Sets</h2>
                 <div className='flex items-center bg-white dark:bg-zinc-900 rounded-2xl p-2 border dark:border-zinc-800'>
                     <Search className='text-zinc-400' size={20}/>
-                    <input type='text' value={searchQuery} onChange={e => setSearchQuery(e.target.value)} placeholder='Search sets...' className='bg-transparent p-2 outline-none'/>
+                    <input type='text' value={searchQuery} onChange={e => setSearchQuery(e.target.value)} placeholder='Sets durchsuchen...' className='bg-transparent p-2 outline-none'/>
                 </div>
             </div>
             {isPrinting && <PrintTestModal sets={savedSets} vocab={allVocab} onClose={() => setIsPrinting(false)}/>}
@@ -263,18 +320,18 @@ export default function App() {
                         variants={{ hidden: { opacity: 0, y: 20 }, visible: { opacity: 1, y: 0 } }}
                         whileHover={{scale: 1.02}} onClick={() => setIsCreating(true)} className="h-48 glass rounded-3xl flex flex-col items-center justify-center gap-4 hover:border-indigo-500 transition-all border dark:border-zinc-800 border-transparent">
                         <Plus size={32} className="text-indigo-400" />
-                        <span>Create New Set</span>
+                        <span>Neues Set erstellen</span>
                     </motion.button>
                     <motion.div 
                         variants={{ hidden: { opacity: 0, y: 20 }, visible: { opacity: 1, y: 0 } }}
                         whileHover={{scale: 1.02}} className='glass p-6 rounded-3xl flex flex-col gap-4'>
-                        <h3 className='font-semibold flex items-center gap-2'><Upload size={18} /> Import</h3>
-                        <textarea value={importText} onChange={e => setImportText(e.target.value)} placeholder='Paste Quizlet text...' className='w-full flex-grow bg-slate-100 dark:bg-zinc-800 rounded-xl p-3 border dark:border-zinc-700'/>
-                        <button onClick={handleImport} className='w-full p-2 bg-indigo-600 text-white rounded-xl font-medium'>Import Text</button>
+                        <h3 className='font-semibold flex items-center gap-2'><Upload size={18} /> Importieren</h3>
+                        <textarea value={importText} onChange={e => setImportText(e.target.value)} placeholder='Quizlet-Text einfügen...' className='w-full flex-grow bg-slate-100 dark:bg-zinc-800 rounded-xl p-3 border dark:border-zinc-700'/>
+                        <button onClick={handleImport} className='w-full p-2 bg-indigo-600 text-white rounded-xl font-medium'>Text importieren</button>
                         
                         <input type="file" ref={fileInputRef} onChange={handleImageUpload} accept="image/*" className="hidden" />
                         <button onClick={() => fileInputRef.current?.click()} className='w-full p-2 bg-indigo-50 dark:bg-zinc-800 border border-indigo-200 dark:border-zinc-700 text-indigo-700 dark:text-indigo-300 rounded-xl flex items-center justify-center gap-2 font-medium hover:bg-indigo-100 dark:hover:bg-zinc-750'>
-                          <Camera size={18} /> Upload Image
+                          <Camera size={18} /> Bild hochladen
                         </button>
                     </motion.div>
                     {filteredSets.map(s => (
