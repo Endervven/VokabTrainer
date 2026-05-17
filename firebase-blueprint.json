@@ -1,0 +1,54 @@
+{
+  "entities": {
+    "user": {
+      "title": "User",
+      "description": "Application user",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" }
+      },
+      "required": ["uid", "email"]
+    },
+    "set": {
+      "title": "Vocabulary Set",
+      "description": "A collection of vocabulary terms",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" }
+      },
+      "required": ["id", "userId", "title"]
+    },
+    "term": {
+      "title": "Vocabulary Term",
+      "description": "An individual term and its definition",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "setId": { "type": "string" },
+        "term": { "type": "string" },
+        "definition": { "type": "string" },
+        "exampleSentence": { "type": "string" },
+        "srsData": { "type": "object" }
+      },
+      "required": ["id", "setId", "term", "definition"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "user",
+      "description": "User profile data"
+    },
+    "/sets/{setId}": {
+      "schema": "set",
+      "description": "Vocabulary sets"
+    },
+    "/sets/{setId}/terms/{termId}": {
+      "schema": "term",
+      "description": "Terms within a set"
+    }
+  }
+}

@@ -1,0 +1,59 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // --- Primitives ---
+    function isValidId(id) { return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); }
+    function isSignedIn() { return request.auth != null; }
+    function isVerified() { return isSignedIn() && request.auth.token.email_verified == true; }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isOwner(userId) { return isVerified() && request.auth.uid == userId; }
+
+    function isValidSet(data) {
+        return data.userId is string && data.userId == request.auth.uid &&
+               data.title is string && data.title.size() > 0 && data.title.size() <= 100 &&
+               data.description is string && data.description.size() <= 500;
+    }
+    
+    function isValidTerm(data) {
+        return data.term is string && data.term.size() > 0 && data.term.size() <= 200 &&
+               data.definition is string && data.definition.size() > 0 && data.definition.size() <= 500 &&
+               (data.srsData is map || data.srsData == null);
+    }
+
+    // --- Global Safety Net ---
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Users ---
+    match /users/{userId} {
+      allow read, write: if isOwner(userId);
+    }
+
+    // --- Sets ---
+    match /sets/{setId} {
+      allow list: if isVerified() && resource.data.userId == request.auth.uid;
+      allow get: if isVerified() && resource.data.userId == request.auth.uid;
+      allow create: if isVerified() && isValidId(setId) && isValidSet(incoming());
+      allow update: if isVerified() && isValidId(setId) && isValidSet(incoming()) && incoming().userId == existing().userId;
+      allow delete: if isVerified() && isValidId(setId) && existing().userId == request.auth.uid;
+
+      // --- Terms ---
+      match /terms/{termId} {
+        allow list: if isVerified() && get(/databases/$(database)/documents/sets/$(setId)).data.userId == request.auth.uid;
+        allow get: if isVerified() && get(/databases/$(database)/documents/sets/$(setId)).data.userId == request.auth.uid;
+        allow create: if isVerified() && isValidId(termId) && isValidId(setId) && isValidTerm(incoming()) && get(/databases/$(database)/documents/sets/$(setId)).data.userId == request.auth.uid;
+        allow update: if isVerified() && isValidId(termId) && isValidId(setId) && 
+                         get(/databases/$(database)/documents/sets/$(setId)).data.userId == request.auth.uid && (
+                           // Action: Edit term/definition
+                           (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['term', 'definition']) && isValidTerm(request.resource.data)) ||
+                           // Action: Update SRS data
+                           (request.resource.data.diff(resource.data).affectedKeys().hasAny(['srsData']) && isValidTerm(request.resource.data))
+                         );
+        allow delete: if isVerified() && isValidId(termId) && isValidId(setId) && get(/databases/$(database)/documents/sets/$(setId)).data.userId == request.auth.uid;
+      }
+    }
+  }
+}
+

@@ -1,0 +1,16 @@
+@import "tailwindcss";
+
+@layer base {
+  html, body {
+    @apply bg-slate-50 text-slate-900 dark:bg-zinc-950 dark:text-zinc-100 transition-colors duration-300;
+  }
+}
+
+@layer utilities {
+  .glass {
+    @apply bg-white/70 backdrop-blur-xl border border-white/50 shadow-sm rounded-3xl transition-colors duration-300;
+  }
+  .dark .glass {
+    @apply bg-zinc-900/70 backdrop-blur-xl border border-zinc-700/50 shadow-none;
+  }
+}
