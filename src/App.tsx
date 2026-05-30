@@ -138,54 +138,60 @@ Antworte nur als JSON auf Deutsch. Begriffe: ${JSON.stringify(terms.slice(0, 10)
     document.documentElement.classList.toggle('dark');
   };
 
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !user) return;
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0 || !user) return;
     
-    const reader = new FileReader();
-    reader.onload = async (event) => {
-        const base64Image = event.target?.result as string;
-        const base64Data = base64Image.split(',')[1];
-        
-        try {
-            const response = await ai.models.generateContent({
-                 model: "gemini-3-flash-preview",
-                 contents: [
-                     { text: "Extract vocabulary from this Latin vocabulary sheet. Return a JSON object with title and an array of terms, where each term has 'term' and 'definition'. Include all Latin forms." },
-                     { inlineData: { mimeType: file.type, data: base64Data } }
-                 ],
-                 config: {
-                     responseMimeType: "application/json",
-                     responseSchema: {
-                         type: Type.OBJECT,
-                         properties: {
-                             title: { type: Type.STRING },
-                             terms: { 
-                                 type: Type.ARRAY, 
-                                 items: {
-                                     type: Type.OBJECT,
-                                     properties: {
-                                         term: { type: Type.STRING },
-                                         definition: { type: Type.STRING }
+    const set = await addVocabularySet(user.uid, "Importierte Bilder", 'Image');
+
+    for (const file of Array.from(files)) {
+        const reader = new FileReader();
+        await new Promise<void>((resolve) => {
+            reader.onload = async (event) => {
+                const base64Image = event.target?.result as string;
+                const base64Data = base64Image.split(',')[1];
+                
+                try {
+                    const response = await ai.models.generateContent({
+                         model: "gemini-3-flash-preview",
+                         contents: [
+                             { text: "Extract vocabulary from this Latin vocabulary sheet. Return a JSON object with title and an array of terms, where each term has 'term' and 'definition'. Include all Latin forms." },
+                             { inlineData: { mimeType: file.type, data: base64Data } }
+                         ],
+                         config: {
+                             responseMimeType: "application/json",
+                             responseSchema: {
+                                 type: Type.OBJECT,
+                                 properties: {
+                                     title: { type: Type.STRING },
+                                     terms: { 
+                                         type: Type.ARRAY, 
+                                         items: {
+                                             type: Type.OBJECT,
+                                             properties: {
+                                                 term: { type: Type.STRING },
+                                                 definition: { type: Type.STRING }
+                                             }
+                                         }
                                      }
                                  }
                              }
                          }
-                     }
-                 }
-            });
-            
-            const data = JSON.parse(response.text || "{}");
-            const set = await addVocabularySet(user.uid, data.title || 'Imported from Image', 'Image');
-            if (data.terms) {
-                for (const t of data.terms) await addTerm(set.id, t.term, t.definition);
-            }
-            fetchSets(user.uid);
-        } catch (error) {
-            console.error("Gemini analysis error:", error);
-        }
-    };
-    reader.readAsDataURL(file);
+                    });
+                    
+                    const data = JSON.parse(response.text || "{}");
+                    if (data.terms) {
+                        for (const t of data.terms) await addTerm(set.id, t.term, t.definition);
+                    }
+                } catch (error) {
+                    console.error("Gemini analysis error:", error);
+                }
+                resolve();
+            };
+            reader.readAsDataURL(file);
+        });
+    }
+    fetchSets(user.uid);
   };
   useEffect(() => {
     onAuthStateChanged(auth, (currentUser) => {
@@ -217,21 +223,29 @@ Antworte nur als JSON auf Deutsch. Begriffe: ${JSON.stringify(terms.slice(0, 10)
 
   useEffect(() => {
     const savedId = localStorage.getItem('activeSetId');
-    if (savedId && savedSets.length > 0 && !activeSet) {
-        const set = savedSets.find(s => s.id === savedId);
-        if (set) {
-            openSet(set);
-        } else {
-            localStorage.removeItem('activeSetId');
+    if (savedId && !activeSet) {
+        if (savedId === 'global_marathon') {
+            openSet({ id: 'global_marathon', title: 'Alle Vokabeln (Misch-Modus)', isGlobal: true });
+        } else if (savedSets.length > 0) {
+            const set = savedSets.find(s => s.id === savedId);
+            if (set) {
+                openSet(set);
+            } else {
+                localStorage.removeItem('activeSetId');
+            }
         }
     }
-  }, [savedSets, activeSet]);
+  }, [savedSets, activeSet, allVocab]);
 
   const openSet = async (set: any) => {
     localStorage.setItem('activeSetId', set.id);
     setActiveSet(set);
-    const terms = await getTerms(set.id);
-    setActiveSetVocab(terms);
+    if (set.id === 'global_marathon') {
+      setActiveSetVocab(allVocab);
+    } else {
+      const terms = await getTerms(set.id);
+      setActiveSetVocab(terms);
+    }
   };
 
   const handleImport = async () => {
@@ -249,8 +263,8 @@ Antworte nur als JSON auf Deutsch. Begriffe: ${JSON.stringify(terms.slice(0, 10)
   const filteredAllVocab = allVocab.filter(v => v.term.toLowerCase().includes(searchQuery.toLowerCase()) || v.definition.toLowerCase().includes(searchQuery.toLowerCase()));
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-zinc-950 text-slate-900 dark:text-zinc-100 p-8 font-sans transition-colors duration-300">
-      <header className="mb-12 flex justify-between items-center bg-white/70 dark:bg-zinc-900/70 p-6 rounded-3xl backdrop-blur-xl shadow-sm border border-slate-100 dark:border-zinc-800">
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.5 }} className="min-h-screen bg-slate-50 dark:bg-zinc-950 text-slate-900 dark:text-zinc-100 p-8 font-sans transition-colors duration-300">
+      <header className="mb-12 flex justify-between items-center glass p-6 shadow-sm border border-slate-100/50 dark:border-zinc-800/50">
         <h1 className="text-3xl font-bold flex items-center gap-3 text-indigo-700 dark:text-indigo-400">
             <RicoMascot2D className="w-10 h-10" />
             FlexiVocab
@@ -263,9 +277,9 @@ Antworte nur als JSON auf Deutsch. Begriffe: ${JSON.stringify(terms.slice(0, 10)
         )}
         <div className='flex items-center gap-4'>
             {studySession && (
-                        <button onClick={() => setIsStudySessionActive(true)} className="bg-emerald-600 text-white px-4 py-2 rounded-xl font-medium flex items-center gap-2 hover:bg-emerald-700 animate-pulse">
+                        <motion.button whileHover={{scale: 1.05}} whileTap={{scale: 0.95}} onClick={() => setIsStudySessionActive(true)} className="bg-emerald-600 text-white px-4 py-2 rounded-xl font-medium flex items-center gap-2 hover:bg-emerald-700">
                             <Sparkles size={16} /> Starten ({studySession.length})
-                        </button>
+                        </motion.button>
             )}
             <button onClick={toggleTheme} className="p-3 rounded-full bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400">
                 {theme === 'light' ? <Moon size={20} /> : <Sun size={20} />}
@@ -291,7 +305,7 @@ Antworte nur als JSON auf Deutsch. Begriffe: ${JSON.stringify(terms.slice(0, 10)
       {activeSet ? (
           <SetView set={activeSet} vocab={activeSetVocab} onBack={() => { setActiveSet(null); localStorage.removeItem('activeSetId'); if(user) fetchSets(user.uid); }} />
       ) : activeTab === 'dashboard' ? (
-          <Dashboard savedSets={savedSets} vocabData={allVocab} studyPlan={studyPlan} studySession={studySession} generateStudyPlan={generateStudyPlan} isGeneratingPlan={isGeneratingPlan} generateSmartQuiz={generateSmartQuiz} isGeneratingQuiz={isGeneratingQuiz} gamification={gamification} />
+          <Dashboard savedSets={savedSets} vocabData={allVocab} studyPlan={studyPlan} studySession={studySession} generateStudyPlan={generateStudyPlan} isGeneratingPlan={isGeneratingPlan} generateSmartQuiz={generateSmartQuiz} isGeneratingQuiz={isGeneratingQuiz} gamification={gamification} triggerPrint={() => setIsPrinting(true)} />
       ) : isCreating ? (
           <CreateSet userId={user?.uid || ''} onCreated={() => { setIsCreating(false); if(user) fetchSets(user.uid); }} onCancel={() => setIsCreating(false)} />
       ) : (
@@ -329,11 +343,36 @@ Antworte nur als JSON auf Deutsch. Begriffe: ${JSON.stringify(terms.slice(0, 10)
                         <textarea value={importText} onChange={e => setImportText(e.target.value)} placeholder='Quizlet-Text einfügen...' className='w-full flex-grow bg-slate-100 dark:bg-zinc-800 rounded-xl p-3 border dark:border-zinc-700'/>
                         <button onClick={handleImport} className='w-full p-2 bg-indigo-600 text-white rounded-xl font-medium'>Text importieren</button>
                         
-                        <input type="file" ref={fileInputRef} onChange={handleImageUpload} accept="image/*" className="hidden" />
+                        <input type="file" ref={fileInputRef} onChange={handleImageUpload} accept="image/*" multiple className="hidden" />
                         <button onClick={() => fileInputRef.current?.click()} className='w-full p-2 bg-indigo-50 dark:bg-zinc-800 border border-indigo-200 dark:border-zinc-700 text-indigo-700 dark:text-indigo-300 rounded-xl flex items-center justify-center gap-2 font-medium hover:bg-indigo-100 dark:hover:bg-zinc-750'>
-                          <Camera size={18} /> Bild hochladen
+                          <Camera size={18} /> Bilder hochladen
                         </button>
                     </motion.div>
+                    {allVocab.length > 0 && (
+                        <motion.button 
+                            variants={{ hidden: { opacity: 0, y: 20 }, visible: { opacity: 1, y: 0 } }}
+                            whileHover={{scale: 1.02}}
+                            onClick={() => openSet({ id: 'global_marathon', title: 'Alle Vokabeln (Misch-Modus)', isGlobal: true })}
+                            className="h-48 text-left bg-gradient-to-br from-indigo-500 via-indigo-600 to-purple-600 dark:from-indigo-950 dark:via-indigo-900 dark:to-purple-900 text-white p-6 rounded-3xl flex flex-col justify-between hover:shadow-xl shadow-indigo-500/20 dark:shadow-indigo-950/20 transition-all cursor-pointer relative overflow-hidden group col-span-1 border border-indigo-400/20"
+                        >
+                            <div className="absolute inset-0 bg-white/5 opacity-0 group-hover:opacity-100 transition-opacity animate-pulse" />
+                            <div className="flex justify-between items-start">
+                                <h4 className="font-extrabold text-2xl tracking-tight leading-none">Super-Mischset</h4>
+                                <span className="bg-white/10 dark:bg-white/5 backdrop-blur-md text-[10px] uppercase font-black px-2.5 py-1 rounded-full text-indigo-100 border border-white/20">
+                                    Misch-Modus
+                                </span>
+                            </div>
+                            <div className='flex justify-between items-end relative z-10'>
+                                <div>
+                                    <span className="block text-3xl font-black">{allVocab.length}</span>
+                                    <span className="text-indigo-100/75 dark:text-indigo-200/50 text-xs font-semibold">Vokabeln aus allen Sets</span>
+                                </div>
+                                <div className="bg-white text-indigo-600 dark:bg-zinc-900 dark:text-indigo-400 p-2.5 rounded-2xl shadow-md">
+                                    <Sparkles size={18} className="animate-pulse" />
+                                </div>
+                            </div>
+                        </motion.button>
+                    )}
                     {filteredSets.map(s => (
                         <motion.button 
                             variants={{ hidden: { opacity: 0, y: 20 }, visible: { opacity: 1, y: 0 } }}
@@ -349,7 +388,7 @@ Antworte nur als JSON auf Deutsch. Begriffe: ${JSON.stringify(terms.slice(0, 10)
             )}
           </div>
       )}
-    </div>
+    </motion.div>
   );
 }
 

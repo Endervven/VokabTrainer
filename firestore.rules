@@ -16,8 +16,8 @@ service cloud.firestore {
     }
     
     function isValidTerm(data) {
-        return data.term is string && data.term.size() > 0 && data.term.size() <= 200 &&
-               data.definition is string && data.definition.size() > 0 && data.definition.size() <= 500 &&
+        return data.term is string &&
+               data.definition is string &&
                (data.srsData is map || data.srsData == null);
     }
 
@@ -45,12 +45,8 @@ service cloud.firestore {
         allow get: if isVerified() && get(/databases/$(database)/documents/sets/$(setId)).data.userId == request.auth.uid;
         allow create: if isVerified() && isValidId(termId) && isValidId(setId) && isValidTerm(incoming()) && get(/databases/$(database)/documents/sets/$(setId)).data.userId == request.auth.uid;
         allow update: if isVerified() && isValidId(termId) && isValidId(setId) && 
-                         get(/databases/$(database)/documents/sets/$(setId)).data.userId == request.auth.uid && (
-                           // Action: Edit term/definition
-                           (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['term', 'definition']) && isValidTerm(request.resource.data)) ||
-                           // Action: Update SRS data
-                           (request.resource.data.diff(resource.data).affectedKeys().hasAny(['srsData']) && isValidTerm(request.resource.data))
-                         );
+                         get(/databases/$(database)/documents/sets/$(setId)).data.userId == request.auth.uid && 
+                         isValidTerm(incoming());
         allow delete: if isVerified() && isValidId(termId) && isValidId(setId) && get(/databases/$(database)/documents/sets/$(setId)).data.userId == request.auth.uid;
       }
     }
