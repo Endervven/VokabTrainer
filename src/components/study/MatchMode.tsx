@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Timer, Trophy, RotateCcw, AlertTriangle, CheckCircle, Flame } from 'lucide-react';
+import { audio } from '../../services/audioService';
 
 interface Term {
   id: string;
@@ -78,6 +79,8 @@ export default function MatchMode({ vocab, onWin }: { vocab: Term[]; onWin?: (xp
     const card = cards.find((c) => c.uniqueId === uniqueId);
     if (!card || card.isMatched) return;
 
+    audio.playClick();
+
     // Add to selection
     const newSelections = [...selectedCards, uniqueId];
     setSelectedCards(newSelections);
@@ -102,7 +105,10 @@ export default function MatchMode({ vocab, onWin }: { vocab: Term[]; onWin?: (xp
               const updated = latestCards.map((c) =>
                 c.id === first.id ? { ...c, isMatched: true } : c
               );
-              if (updated.every((c) => c.isMatched)) {
+              
+              const isMatchComplete = updated.every((c) => c.isMatched);
+              if (isMatchComplete) {
+                audio.playCompleteGame();
                 setHasWon(true);
                 setGameActive(false);
                 // Save highscore
@@ -114,12 +120,15 @@ export default function MatchMode({ vocab, onWin }: { vocab: Term[]; onWin?: (xp
                 if (onWin) {
                   onWin(50); // Give 50 XP
                 }
+              } else {
+                audio.playSuccess();
               }
               return updated;
             });
           }, 400);
         } else {
           // Failed match
+          audio.playFailure();
           setErrorIds(newSelections);
           setTimeout(() => {
             setSelectedCards([]);

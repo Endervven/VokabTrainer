@@ -2,8 +2,27 @@ import { useEffect, useState } from 'react';
 
 export default function LearningBackground() {
     const [particles, setParticles] = useState<{ id: number; x: number; y: number; size: number; delay: number; duration: number }[]>([]);
+    const [highPerformance, setHighPerformance] = useState(() => localStorage.getItem('high_performance_mode') === 'true');
 
     useEffect(() => {
+        const handleUpdate = (e: Event) => {
+            const customEvent = e as CustomEvent;
+            if (customEvent.detail !== undefined) {
+                setHighPerformance(customEvent.detail);
+            } else {
+                setHighPerformance(localStorage.getItem('high_performance_mode') === 'true');
+            }
+        };
+        window.addEventListener('high_performance_mode_updated', handleUpdate);
+        return () => window.removeEventListener('high_performance_mode_updated', handleUpdate);
+    }, []);
+
+    useEffect(() => {
+        if (highPerformance) {
+            setParticles([]);
+            return;
+        }
+
         // Generate stable particles on client-side mount
         const list = Array.from({ length: 40 }).map((_, i) => ({
             id: i,
@@ -14,7 +33,11 @@ export default function LearningBackground() {
             duration: Math.random() * 12 + 12,
         }));
         setParticles(list);
-    }, []);
+    }, [highPerformance]);
+
+    if (highPerformance) {
+        return null;
+    }
 
     return (
         <div className="absolute inset-0 overflow-hidden pointer-events-none -z-10 rounded-3xl opacity-40 dark:opacity-60">

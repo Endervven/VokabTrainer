@@ -9,6 +9,7 @@ export default function RicoMascot2D({ className }: { className?: string }) {
   const [floaters, setFloaters] = useState<{ id: number; x: number; y: number; symbol: string }[]>([]);
   const [parallax, setParallax] = useState({ x: 0, y: 0 });
   const [accessory, setAccessory] = useState(localStorage.getItem('rico_accessory') || '');
+  const [highPerformance, setHighPerformance] = useState(() => localStorage.getItem('high_performance_mode') === 'true');
   const containerRef = useRef<HTMLDivElement>(null);
   const tickleTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -19,6 +20,20 @@ export default function RicoMascot2D({ className }: { className?: string }) {
     };
     window.addEventListener('rico_accessory_updated', handleSync);
     return () => window.removeEventListener('rico_accessory_updated', handleSync);
+  }, []);
+
+  // Sync high performance live
+  useEffect(() => {
+    const handleUpdate = (e: Event) => {
+      const customEvent = e as CustomEvent;
+      if (customEvent.detail !== undefined) {
+        setHighPerformance(customEvent.detail);
+      } else {
+        setHighPerformance(localStorage.getItem('high_performance_mode') === 'true');
+      }
+    };
+    window.addEventListener('high_performance_mode_updated', handleUpdate);
+    return () => window.removeEventListener('high_performance_mode_updated', handleUpdate);
   }, []);
 
   // Auto-detect if mascot is rendering small (e.g. w-10, w-16 in navigation) to hide speaker bubble
@@ -50,7 +65,7 @@ export default function RicoMascot2D({ className }: { className?: string }) {
     }
 
     // Spawn floating hearts or stars at mouse location
-    if (clientX && clientY && containerRef.current) {
+    if (clientX && clientY && containerRef.current && !highPerformance) {
       const rect = containerRef.current.getBoundingClientRect();
       const x = clientX - rect.left;
       const y = clientY - rect.top;
@@ -71,7 +86,7 @@ export default function RicoMascot2D({ className }: { className?: string }) {
   };
 
   const handleMouseMove = (e: React.MouseEvent) => {
-    if (!containerRef.current) return;
+    if (!containerRef.current || highPerformance) return;
     const rect = containerRef.current.getBoundingClientRect();
     const width = rect.width;
     const height = rect.height;
@@ -108,6 +123,8 @@ export default function RicoMascot2D({ className }: { className?: string }) {
 
   // Occasional random wiggles & motivational phrases
   useEffect(() => {
+    if (highPerformance) return;
+
     const phraseInterval = setInterval(() => {
       if (!isTickled && !isWaving && Math.random() < 0.3) {
         setPhrase(motivationPhrases[Math.floor(Math.random() * motivationPhrases.length)]);
@@ -125,7 +142,7 @@ export default function RicoMascot2D({ className }: { className?: string }) {
       clearInterval(phraseInterval);
       clearInterval(jumpInterval);
     };
-  }, [isTickled, isWaving]);
+  }, [isTickled, isWaving, highPerformance]);
 
   return (
     <div 
@@ -353,7 +370,7 @@ export default function RicoMascot2D({ className }: { className?: string }) {
           <use href="#ground-shadow" />
 
           {/* Main Raccoon character container with combined active state animations */}
-          <g id="raccoon-character" className={isTickled ? 'tickled-giggle' : isJumping ? 'happy-jumping' : 'breathe-effect'}>
+          <g id="raccoon-character" className={highPerformance ? '' : (isTickled ? 'tickled-giggle' : isJumping ? 'happy-jumping' : 'breathe-effect')}>
               
               {/* Optional Superhero Cape */}
               {accessory === 'cape' && (
@@ -364,7 +381,7 @@ export default function RicoMascot2D({ className }: { className?: string }) {
               )}
 
               {/* 1. PLÜSCH-SCHWANZ (With animated wag and specific blue tip) */}
-              <g id="tail-group" className={isTickled ? 'tail-fast' : 'tail-wagging'}>
+              <g id="tail-group" className={highPerformance ? '' : (isTickled ? 'tail-fast' : 'tail-wagging')}>
                 <path d="M 320 390 C 380 370, 440 330, 430 270 C 415 235, 375 270, 330 320 Z" fill="url(#plush-gray)" />
                 {/* Dark stripes */}
                 <path d="M 345 345 C 370 335, 410 305, 405 285 C 390 280, 370 305, 340 320 Z" fill="url(#plush-dark)" />
@@ -414,12 +431,12 @@ export default function RicoMascot2D({ className }: { className?: string }) {
               <g id="parallax-head" style={{ transform: `translate(${parallax.x}px, ${parallax.y}px)`, transition: 'transform 0.1s ease-out' }}>
                 
                 {/* BLAUE OHREN */}
-                <g className="ear-left-anim">
+                <g className={highPerformance ? '' : 'ear-left-anim'}>
                   <path d="M 150 200 C 135 130, 210 120, 215 175 Z" fill="url(#plush-gray)" />
                   <path d="M 155 195 C 145 145, 200 135, 205 175 Z" fill="url(#plush-white)" />
                   <path d="M 165 190 C 158 152, 192 148, 198 178 Z" fill="url(#plush-blue)" />
                 </g>
-                <g className="ear-right-anim">
+                <g className={highPerformance ? '' : 'ear-right-anim'}>
                   <path d="M 350 200 C 365 130, 290 120, 285 175 Z" fill="url(#plush-gray)" />
                   <path d="M 345 195 C 355 145, 300 135, 295 175 Z" fill="url(#plush-white)" />
                   <path d="M 335 190 C 342 152, 308 148, 302 178 Z" fill="url(#plush-blue)" />
@@ -469,7 +486,7 @@ export default function RicoMascot2D({ className }: { className?: string }) {
                 {/* INERACTIVE GIANT EYES (Normal state) */}
                 <g className={isTickled ? 'hidden' : 'block'}>
                   {/* Left glass eye */}
-                  <g className="eye-blink blink-l">
+                  <g className={highPerformance ? '' : 'eye-blink blink-l'}>
                     <circle cx="195" cy="245" r="24" fill="#ffffff" />
                     <circle cx="195" cy="245" r="21" fill="#0c111d" />
                     <g id="pupil-left">
@@ -482,7 +499,7 @@ export default function RicoMascot2D({ className }: { className?: string }) {
                   </g>
                   
                   {/* Right glass eye */}
-                  <g className="eye-blink blink-r">
+                  <g className={highPerformance ? '' : 'eye-blink blink-r'}>
                     <circle cx="305" cy="245" r="24" fill="#ffffff" />
                     <circle cx="305" cy="245" r="21" fill="#0c111d" />
                     <g id="pupil-right">
@@ -505,8 +522,8 @@ export default function RicoMascot2D({ className }: { className?: string }) {
                 <path id="eyebrow-right" d="M 325 215 Q 308 210 295 218" stroke="#1a1d24" strokeWidth="3" strokeLinecap="round" fill="none" style={{ transition: 'transform 0.2s ease', transformOrigin: '310px 214px', transform: isTickled ? 'translateY(-3px) rotate(10deg)' : 'none' }} />
 
                 {/* PULSING ROSY BLUSH CHEEKS */}
-                <ellipse cx="155" cy="280" rx="15" ry="10" fill="url(#pink-blush)" className="blush-active blush-l" />
-                <ellipse cx="345" cy="280" rx="15" ry="10" fill="url(#pink-blush)" className="blush-active blush-r" />
+                <ellipse cx="155" cy="280" rx="15" ry="10" fill="url(#pink-blush)" className={highPerformance ? '' : 'blush-active blush-l'} />
+                <ellipse cx="345" cy="280" rx="15" ry="10" fill="url(#pink-blush)" className={highPerformance ? '' : 'blush-active blush-r'} />
 
                 {/* Optional Head Accessories */}
                 {accessory === 'glasses' && (

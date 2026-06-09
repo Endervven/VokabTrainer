@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { Send } from 'lucide-react';
+import { audio } from '../../services/audioService';
+import { apiClient } from '../../services/apiClient';
 
-export default function StudySessionView({ sessionExercises, onFinish, aiAgent }: { sessionExercises: any[], onFinish: () => void, aiAgent: any }) {
+export default function StudySessionView({ sessionExercises, onFinish }: { sessionExercises: any[], onFinish: () => void }) {
     const [currentIndex, setCurrentIndex] = useState(0);
     const [history, setHistory] = useState<any[]>([]);
     const [feedback, setFeedback] = useState<string | null>(null);
@@ -13,16 +15,28 @@ export default function StudySessionView({ sessionExercises, onFinish, aiAgent }
     const handleSubmit = async () => {
         if (!userAnswer) return;
         setIsAnalyzing(true);
-        const response = await aiAgent.models.generateContent({
-            model: "gemini-3-flash-preview",
-            contents: [{ text: `Antworte auf Deutsch. Bewerte diese Antwort: "${userAnswer}" für die Frage: "${currentExercise.question}". Die korrekte Antwort ist: "${currentExercise.answer}". Gib kurzes, konstruktives Feedback für den Lernprozess auf Deutsch. Antworte nur als JSON: { "correct": boolean, "feedback": string }.` }],
-            config: { responseMimeType: "application/json" }
-        });
-        
-        const result = JSON.parse(response.text || "{}");
-        setFeedback(result.feedback);
-        setHistory([...history, { exercise: currentExercise, answer: userAnswer, result }]);
-        setIsAnalyzing(false);
+        try {
+            const report = await apiClient.checkGrammar(currentExercise.question, userAnswer, currentExercise.answer);
+            
+            const result = {
+                correct: report.isCorrect,
+                feedback: `${report.feedbackText}${report.translationTip ? `\n\nLerntipp: ${report.translationTip}` : ''}`
+            };
+            
+            if (result.correct) {
+                audio.playSuccess();
+            } else {
+                audio.playFailure();
+            }
+            setFeedback(result.feedback);
+            setHistory([...history, { exercise: currentExercise, answer: userAnswer, result }]);
+        } catch (e) {
+            console.error(e);
+            audio.playFailure();
+            setFeedback("Fehler bei der Überprüfung der Antwort.");
+        } finally {
+            setIsAnalyzing(false);
+        }
     };
 
     return (
@@ -30,7 +44,7 @@ export default function StudySessionView({ sessionExercises, onFinish, aiAgent }
             <div className="bg-white dark:bg-zinc-900 rounded-3xl p-8 max-w-2xl w-full shadow-2xl">
                 <div className="flex justify-between items-center mb-6">
                     <h2 className="text-xl font-bold">Übung {currentIndex + 1} / {sessionExercises.length}</h2>
-                    <button onClick={onFinish} className="text-sm text-slate-500 hover:text-slate-700">Sitzung beenden</button>
+                    <button onClick={() => { audio.playClick(); onFinish(); }} className="text-sm text-slate-500 hover:text-slate-700">Sitzung beenden</button>
                 </div>
                 
                 <div className="mb-8">
@@ -59,6 +73,7 @@ export default function StudySessionView({ sessionExercises, onFinish, aiAgent }
                     <div className="bg-slate-50 dark:bg-zinc-800 p-6 rounded-2xl">
                         <p className="text-lg mb-4">{feedback}</p>
                         <button onClick={() => {
+                            audio.playClick();
                             setFeedback(null);
                             setUserAnswer('');
                             if(currentIndex < sessionExercises.length - 1) setCurrentIndex(currentIndex + 1);

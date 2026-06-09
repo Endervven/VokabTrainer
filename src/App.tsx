@@ -3,42 +3,65 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useState, useEffect, useRef } from 'react';
-import { LogIn, Plus, Trash2, Upload, LayoutDashboard, Database, Camera, Sun, Moon, Search, Printer, Sparkles } from 'lucide-react';
-import { addVocabularySet, getVocabularySets, getTerms, signInWithGoogle, parseQuizletText, addTerm, deleteVocabularySet, getPersonalizedStudyPlan } from './services/firebaseService';
+import { useState, useEffect, useRef, useMemo } from 'react';
+import { LogIn, Plus, Trash2, Upload, LayoutDashboard, Database, Camera, Sun, Moon, Search, Printer, Sparkles, Bell, Calendar, Flame, ArrowRight, Table, Cpu } from 'lucide-react';
+import { addVocabularySet, getVocabularySets, getTerms, signInWithGoogle, parseQuizletText, addTerm, deleteVocabularySet, getPersonalizedStudyPlan, addStandaloneGrammarTable, getStandaloneGrammarTables, updateStandaloneGrammarTableDoc, deleteStandaloneGrammarTable } from './services/firebaseService';
 import { auth } from './services/firebaseService';
 import { onAuthStateChanged, User } from 'firebase/auth';
-import SetView from './components/SetView';
-import CreateSet from './components/CreateSet';
-import PrintTestModal from './components/PrintTestModal';
-import Dashboard from './components/Dashboard';
-import StudySessionView from './components/StudySessionView';
-import { motion } from 'motion/react';
-import RicoMascot2D from './components/RicoMascot2D';
-import { GoogleGenAI, Type } from "@google/genai";
-
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY ? process.env.GEMINI_API_KEY : "" });
+import SetView from './components/set/SetView';
+import CreateSet from './components/set/CreateSet';
+import PrintTestModal from './components/set/PrintTestModal';
+import Dashboard from './components/dashboard/Dashboard';
+import StudySessionView from './components/study/StudySessionView';
+import GrammarTables from './components/grammar/GrammarTables';
+import GrammarAnalyzer from './components/grammar/GrammarAnalyzer';
+import { motion, MotionConfig } from 'motion/react';
+import RicoMascot2D from './components/ui/RicoMascot2D';
+import { generateStudyPlanData, generateSmartQuizData } from './services/studyService';
+import { apiClient } from './services/apiClient';
 
 export default function App() {
+  // --- State ---
   const [user, setUser] = useState<User | null>(null);
+  
+  // Vocabulary state
   const [savedSets, setSavedSets] = useState<any[]>([]);
   const [activeSet, setActiveSet] = useState<any | null>(null);
   const [activeSetVocab, setActiveSetVocab] = useState<any[]>([]);
   const [allVocab, setAllVocab] = useState<any[]>([]);
+  const [isLoadingSets, setIsLoadingSets] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // UI state
   const [isCreating, setIsCreating] = useState(false);
   const [isPrinting, setIsPrinting] = useState(false);
+  const [activeTab, setActiveTab] = useState<'sets' | 'dashboard' | 'tables' | 'grammar-analyzer'>('sets');
+  const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const [importText, setImportText] = useState('');
+  const [highPerformanceMode, setHighPerformanceMode] = useState(() => localStorage.getItem('high_performance_mode') === 'true');
+
+  const togglePerformanceMode = () => {
+    const nextVal = !highPerformanceMode;
+    setHighPerformanceMode(nextVal);
+    localStorage.setItem('high_performance_mode', String(nextVal));
+    window.dispatchEvent(new CustomEvent('high_performance_mode_updated', { detail: nextVal }));
+  };
+
+  // Study & AI state
   const [isStudySessionActive, setIsStudySessionActive] = useState(false);
   const [studyPlan, setStudyPlan] = useState('');
   const [studySession, setStudySession] = useState<any[] | null>(null);
   const [isGeneratingPlan, setIsGeneratingPlan] = useState(false);
   const [smartQuiz, setSmartQuiz] = useState<any>(null);
   const [isGeneratingQuiz, setIsGeneratingQuiz] = useState(false);
-  const [activeTab, setActiveTab] = useState<'sets' | 'dashboard'>('sets');
-  const [importText, setImportText] = useState('');
-  const [isLoadingSets, setIsLoadingSets] = useState(false);
-  const [theme, setTheme] = useState<'light' | 'dark'>('light');
-  const [searchQuery, setSearchQuery] = useState('');
-  
+
+  // Grammar Tables state
+  const [standaloneTables, setStandaloneTables] = useState<any[]>([]);
+  const [isLoadingTables, setIsLoadingTables] = useState(false);
+
+  /**
+   * Gamification state tracking streaks and progress.
+   */
   const [gamification, setGamification] = useState({
       streak: 0,
       lastStudiedDate: '', // YYYY-MM-DD
@@ -74,26 +97,7 @@ export default function App() {
       if (!user) return;
       setIsGeneratingPlan(true);    
       try {
-          const terms = await getPersonalizedStudyPlan(user.uid, savedSets);
-          const response = await ai.models.generateContent({
-               model: "gemini-3-flash-preview",
-               contents: [{ text: `Analysiere diese Begriffe und ihren SRS-Status. 
-Erstelle einen Lernplan im folgenden JSON-Format:
-{
-  "planDescription": "string (motivierende Beschreibung)",
-  "exercises": [
-    {
-      "question": "string",
-      "answer": "string",
-      "type": "flashcard" | "typing" | "mcq",
-      "setId": "string"
-    }
-  ]
-}
-Antworte nur als JSON auf Deutsch. Begriffe: ${JSON.stringify(terms.slice(0, 10).map((t: any) => ({term: t.term, definition: t.definition, srs: t.srsData, setId: t.setId})))}` }],
-               config: { responseMimeType: "application/json" }
-          });
-          const plan = JSON.parse(response.text || "{}");
+          const plan = await generateStudyPlanData(user.uid, savedSets, getPersonalizedStudyPlan);
           console.log("Generated Plan:", plan);
           setStudyPlan(plan.planDescription || "Zeit zum Lernen!");
           setStudySession(Array.isArray(plan.exercises) ? plan.exercises : []);
@@ -109,15 +113,8 @@ Antworte nur als JSON auf Deutsch. Begriffe: ${JSON.stringify(terms.slice(0, 10)
       if (!user) return;
       setIsGeneratingQuiz(true);    
       try {
-          const terms = await getPersonalizedStudyPlan(user.uid, savedSets);
-          const weakTerms = terms.filter((t: any) => !t.srsData?.isKnown || t.srsData?.repetitions < 3).slice(0, 5);
-          
-          const response = await ai.models.generateContent({
-               model: "gemini-3-flash-preview",
-               contents: [{ text: `Generate a multiple choice quiz for these ${weakTerms.length} terms. Provide questions with 4 options and the correct answer. Format as JSON. Terms: ${JSON.stringify(weakTerms.map((t: any) => ({term: t.term, definition: t.definition})))}` }],
-               config: { responseMimeType: "application/json" }
-          });
-          setSmartQuiz(JSON.parse(response.text || "{}"));
+          const quiz = await generateSmartQuizData(user.uid, savedSets, getPersonalizedStudyPlan);
+          setSmartQuiz(quiz);
       } catch (e) {
           console.error(e);
       } finally {
@@ -152,34 +149,7 @@ Antworte nur als JSON auf Deutsch. Begriffe: ${JSON.stringify(terms.slice(0, 10)
                 const base64Data = base64Image.split(',')[1];
                 
                 try {
-                    const response = await ai.models.generateContent({
-                         model: "gemini-3-flash-preview",
-                         contents: [
-                             { text: "Extract vocabulary from this Latin vocabulary sheet. Return a JSON object with title and an array of terms, where each term has 'term' and 'definition'. Include all Latin forms." },
-                             { inlineData: { mimeType: file.type, data: base64Data } }
-                         ],
-                         config: {
-                             responseMimeType: "application/json",
-                             responseSchema: {
-                                 type: Type.OBJECT,
-                                 properties: {
-                                     title: { type: Type.STRING },
-                                     terms: { 
-                                         type: Type.ARRAY, 
-                                         items: {
-                                             type: Type.OBJECT,
-                                             properties: {
-                                                 term: { type: Type.STRING },
-                                                 definition: { type: Type.STRING }
-                                             }
-                                         }
-                                     }
-                                 }
-                             }
-                         }
-                    });
-                    
-                    const data = JSON.parse(response.text || "{}");
+                    const data = await apiClient.ocrImage(base64Data, file.type);
                     if (data.terms) {
                         for (const t of data.terms) await addTerm(set.id, t.term, t.definition);
                     }
@@ -191,16 +161,33 @@ Antworte nur als JSON auf Deutsch. Begriffe: ${JSON.stringify(terms.slice(0, 10)
             reader.readAsDataURL(file);
         });
     }
-    fetchSets(user.uid);
+    if (user) {
+        fetchSets(user.uid);
+        fetchTables(user.uid);
+    }
   };
   useEffect(() => {
     onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
       if (currentUser) {
           fetchSets(currentUser.uid);
+          fetchTables(currentUser.uid);
       }
     });
   }, []);
+
+  const fetchTables = async (userId: string) => {
+    setIsLoadingTables(true);
+    try {
+        const tables = await getStandaloneGrammarTables(userId);
+        setStandaloneTables(tables || []);
+    } catch (e) {
+        console.error("Failed to fetch standalone tables:", e);
+        setStandaloneTables([]);
+    } finally {
+        setIsLoadingTables(false);
+    }
+  };
 
   const fetchSets = async (userId: string) => {
     setIsLoadingSets(true);
@@ -259,11 +246,25 @@ Antworte nur als JSON auf Deutsch. Begriffe: ${JSON.stringify(terms.slice(0, 10)
 
   const signIn = async () => await signInWithGoogle();
 
-  const filteredSets = savedSets.filter(s => s.title.toLowerCase().includes(searchQuery.toLowerCase()));
-  const filteredAllVocab = allVocab.filter(v => v.term.toLowerCase().includes(searchQuery.toLowerCase()) || v.definition.toLowerCase().includes(searchQuery.toLowerCase()));
+  const filteredSets = useMemo(() => [...savedSets]
+    .filter(s => s.title.toLowerCase().includes(searchQuery.toLowerCase()))
+    .sort((a, b) => a.title.localeCompare(b.title, 'de', { sensitivity: 'base' })), [savedSets, searchQuery]);
+
+  const filteredAllVocab = useMemo(() => allVocab.filter(v => v.term.toLowerCase().includes(searchQuery.toLowerCase()) || v.definition.toLowerCase().includes(searchQuery.toLowerCase())), [allVocab, searchQuery]);
+
+  // Memoize SRS due counts
+  const { setsWithDueTerms, totalDueCount } = useMemo(() => {
+    const sets = savedSets.map(s => {
+      const dueCount = allVocab.filter(v => v.setId === s.id && v.srsData?.nextReview && new Date(v.srsData.nextReview).getTime() <= Date.now()).length;
+      return { ...s, dueCount };
+    }).filter(s => s.dueCount > 0);
+    const total = sets.reduce((sum, s) => sum + s.dueCount, 0);
+    return { setsWithDueTerms: sets, totalDueCount: total };
+  }, [savedSets, allVocab]);
 
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.5 }} className="min-h-screen bg-slate-50 dark:bg-zinc-950 text-slate-900 dark:text-zinc-100 p-8 font-sans transition-colors duration-300">
+    <MotionConfig reducedMotion={highPerformanceMode ? "always" : "user"} transition={highPerformanceMode ? { duration: 0 } : undefined}>
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.5 }} className={`min-h-screen bg-slate-50 dark:bg-zinc-950 text-slate-900 dark:text-zinc-100 p-8 font-sans transition-colors duration-300 ${highPerformanceMode ? 'high-perf-active' : ''}`}>
       <header className="mb-12 flex justify-between items-center glass p-6 shadow-sm border border-slate-100/50 dark:border-zinc-800/50">
         <h1 className="text-3xl font-bold flex items-center gap-3 text-indigo-700 dark:text-indigo-400">
             <RicoMascot2D className="w-10 h-10" />
@@ -271,8 +272,10 @@ Antworte nur als JSON auf Deutsch. Begriffe: ${JSON.stringify(terms.slice(0, 10)
         </h1>
         {user && (
                 <div className='flex gap-2 bg-slate-100 dark:bg-zinc-800 p-2 rounded-2xl'>
-                    <button onClick={() => setActiveTab('sets')} className={`flex items-center gap-2 px-6 py-3 rounded-xl transition-all ${activeTab === 'sets' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'}`}><Database size={18}/>Sets</button>
-                    <button onClick={() => setActiveTab('dashboard')} className={`flex items-center gap-2 px-6 py-3 rounded-xl transition-all ${activeTab === 'dashboard' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'}`}><LayoutDashboard size={18}/>Dashboard</button>
+                    <button onClick={() => { setActiveTab('sets'); setActiveSet(null); localStorage.removeItem('activeSetId'); }} className={`flex items-center gap-2 px-6 py-3 rounded-xl transition-all ${activeTab === 'sets' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'}`}><Database size={18}/>Sets</button>
+                    <button onClick={() => { setActiveTab('tables'); setActiveSet(null); }} className={`flex items-center gap-2 px-6 py-3 rounded-xl transition-all ${activeTab === 'tables' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'}`}><Table size={18}/>Grammatik</button>
+                    <button onClick={() => { setActiveTab('grammar-analyzer'); setActiveSet(null); }} className={`flex items-center gap-2 px-6 py-3 rounded-xl transition-all ${activeTab === 'grammar-analyzer' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'}`}><Sparkles size={18}/>KI-Analyst</button>
+                    <button onClick={() => { setActiveTab('dashboard'); setActiveSet(null); }} className={`flex items-center gap-2 px-6 py-3 rounded-xl transition-all ${activeTab === 'dashboard' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'}`}><LayoutDashboard size={18}/>Dashboard</button>
                 </div>
         )}
         <div className='flex items-center gap-4'>
@@ -281,6 +284,16 @@ Antworte nur als JSON auf Deutsch. Begriffe: ${JSON.stringify(terms.slice(0, 10)
                             <Sparkles size={16} /> Starten ({studySession.length})
                         </motion.button>
             )}
+            <button 
+                onClick={togglePerformanceMode} 
+                className={`p-3 px-4 rounded-full flex items-center gap-2 transition-all border ${highPerformanceMode ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/20' : 'bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400 border-transparent'}`}
+                title={highPerformanceMode ? "Eco-Modus ist aktiv (CSS/SVG-Animationen, Partikel & Effekte sind deaktiviert für hervorragende Leistung auf schwachen Geräten)" : "Eco-Modus aktivieren (deaktiviert anspruchsvolle Animationen & Partikel für flüssige Leistung)"}
+            >
+                <Cpu size={18} className={highPerformanceMode ? "" : "opacity-70 animate-pulse"} />
+                <span className="text-xs font-bold hidden sm:inline">
+                    {highPerformanceMode ? "Eco: Aktiv" : "Performance"}
+                </span>
+            </button>
             <button onClick={toggleTheme} className="p-3 rounded-full bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400">
                 {theme === 'light' ? <Moon size={20} /> : <Sun size={20} />}
             </button>
@@ -298,18 +311,69 @@ Antworte nur als JSON auf Deutsch. Begriffe: ${JSON.stringify(terms.slice(0, 10)
         </div>
       </header>
       {isStudySessionActive && studySession && (
-          <StudySessionView sessionExercises={studySession} onFinish={() => setIsStudySessionActive(false)} aiAgent={ai} />
+          <StudySessionView sessionExercises={studySession} onFinish={() => setIsStudySessionActive(false)} />
       )}
 
 
       {activeSet ? (
           <SetView set={activeSet} vocab={activeSetVocab} onBack={() => { setActiveSet(null); localStorage.removeItem('activeSetId'); if(user) fetchSets(user.uid); }} />
+      ) : activeTab === 'grammar-analyzer' ? (
+          <GrammarAnalyzer />
       ) : activeTab === 'dashboard' ? (
           <Dashboard savedSets={savedSets} vocabData={allVocab} studyPlan={studyPlan} studySession={studySession} generateStudyPlan={generateStudyPlan} isGeneratingPlan={isGeneratingPlan} generateSmartQuiz={generateSmartQuiz} isGeneratingQuiz={isGeneratingQuiz} gamification={gamification} triggerPrint={() => setIsPrinting(true)} />
+      ) : activeTab === 'tables' ? (
+          <div className="w-full">
+            {isLoadingTables ? (
+              <div className="text-center p-8 text-slate-500 dark:text-zinc-400">Grammatik-Tabellen werden geladen...</div>
+            ) : (
+              <GrammarTables 
+                isStandalone={true} 
+                tables={standaloneTables} 
+                onTablesUpdate={async (nextTables, action) => {
+                  if (!user) return;
+                  if (action) {
+                    if (action.type === 'save' && action.table) {
+                      const { id, ...tableData } = action.table;
+                      await updateStandaloneGrammarTableDoc(id, { ...tableData, userId: user.uid });
+                      fetchTables(user.uid);
+                    } else if (action.type === 'delete' && action.id) {
+                      await deleteStandaloneGrammarTable(action.id);
+                      fetchTables(user.uid);
+                    }
+                  }
+                }} 
+              />
+            )}
+          </div>
       ) : isCreating ? (
           <CreateSet userId={user?.uid || ''} onCreated={() => { setIsCreating(false); if(user) fetchSets(user.uid); }} onCancel={() => setIsCreating(false)} />
       ) : (
           <div className="w-full">
+            {totalDueCount > 0 && (
+              <motion.div 
+                initial={{ opacity: 0, y: -10 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="mb-8 p-5 bg-gradient-to-r from-amber-50 to-orange-50 dark:from-amber-950/20 dark:to-orange-950/20 border border-amber-200/60 dark:border-amber-900/30 rounded-3xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 shadow-sm"
+              >
+                <div className="flex gap-4 items-start">
+                  <div className="p-3 bg-amber-100 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400 rounded-2xl">
+                    <Bell size={24} className="animate-bounce" />
+                  </div>
+                  <div>
+                    <h3 className="text-lg font-bold text-amber-900 dark:text-amber-200">Bereit für eine Wiederholung!</h3>
+                    <p className="text-sm text-amber-800/80 dark:text-amber-300/80 mt-1">
+                      Du hast insgesamt <strong className="font-extrabold text-amber-950 dark:text-amber-100">{totalDueCount} Vokabeln</strong> in <strong className="font-extrabold text-amber-950 dark:text-amber-100">{setsWithDueTerms.length} Set(s)</strong>, die laut Spaced-Repetition-Soll zur Wiederholung anstehen.
+                    </p>
+                  </div>
+                </div>
+                <button 
+                  onClick={() => openSet({ id: 'global_marathon', title: 'Alle Vokabeln (Misch-Modus)', isGlobal: true })}
+                  className="px-5 py-2.5 bg-amber-600 hover:bg-amber-500 active:scale-98 text-white rounded-2xl text-sm font-bold flex items-center gap-2 shadow-md hover:shadow-lg hover:shadow-amber-500/10 transition-all self-end sm:self-auto"
+                >
+                  <Flame size={16} /> Jetzt alle wiederholen <ArrowRight size={16} />
+                </button>
+              </motion.div>
+            )}
             <div className='flex justify-between items-center mb-6'>
                 <h2 className="text-2xl font-bold">Deine Sets</h2>
                 <div className='flex items-center bg-white dark:bg-zinc-900 rounded-2xl p-2 border dark:border-zinc-800'>
@@ -373,22 +437,37 @@ Antworte nur als JSON auf Deutsch. Begriffe: ${JSON.stringify(terms.slice(0, 10)
                             </div>
                         </motion.button>
                     )}
-                    {filteredSets.map(s => (
-                        <motion.button 
-                            variants={{ hidden: { opacity: 0, y: 20 }, visible: { opacity: 1, y: 0 } }}
-                            key={s.id} whileHover={{scale:1.02}} onClick={() => openSet(s)} className="h-48 text-left glass p-6 rounded-3xl flex flex-col justify-between hover:border-indigo-400 border border-transparent dark:border-zinc-800 transition-all">
-                            <h4 className="font-semibold text-xl">{s.title}</h4>
-                            <div className='flex justify-between items-center'>
-                                <span className="text-slate-400 dark:text-zinc-500 text-sm">Vocabulary Set</span>
-                                <div onClick={(e) => { e.stopPropagation(); deleteVocabularySet(s.id); fetchSets(user!.uid); }} className='cursor-pointer'><Trash2 size={16} className='text-rose-500/50 hover:text-rose-500'/></div>
-                            </div>
-                        </motion.button>
-                    ))}
+                    {filteredSets.map(s => {
+                        const setDueCount = setsWithDueTerms.find(item => item.id === s.id)?.dueCount || 0;
+                        return (
+                            <motion.button 
+                                variants={{ hidden: { opacity: 0, y: 20 }, visible: { opacity: 1, y: 0 } }}
+                                key={s.id} 
+                                whileHover={{scale:1.02}} 
+                                onClick={() => openSet(s)} 
+                                className={`h-48 text-left glass p-6 rounded-3xl flex flex-col justify-between hover:border-indigo-400 border transition-all ${setDueCount > 0 ? 'border-amber-300 dark:border-amber-800/60 bg-gradient-to-b from-transparent to-amber-500/5 hover:border-amber-500' : 'border-transparent dark:border-zinc-800'}`}
+                            >
+                                <div className="flex justify-between items-start gap-2 w-full">
+                                    <h4 className="font-semibold text-xl line-clamp-2">{s.title}</h4>
+                                    {setDueCount > 0 && (
+                                        <span className="flex items-center gap-1 bg-amber-500/15 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/25 px-2.5 py-1 rounded-full text-[10px] font-black shrink-0 uppercase tracking-wider shadow-sm animate-pulse">
+                                            <Flame size={12} /> {setDueCount} Fällig
+                                        </span>
+                                    )}
+                                </div>
+                                <div className='flex justify-between items-center'>
+                                    <span className="text-slate-400 dark:text-zinc-500 text-sm">Vocabulary Set</span>
+                                    <div onClick={(e) => { e.stopPropagation(); deleteVocabularySet(s.id); fetchSets(user!.uid); }} className='cursor-pointer'><Trash2 size={16} className='text-rose-500/50 hover:text-rose-500'/></div>
+                                </div>
+                            </motion.button>
+                        );
+                    })}
                 </motion.div>
             )}
           </div>
       )}
     </motion.div>
+    </MotionConfig>
   );
 }
 

@@ -35,6 +35,22 @@
         "srsData": { "type": "object" }
       },
       "required": ["id", "setId", "term", "definition"]
+    },
+    "grammarTable": {
+      "title": "Grammar Table",
+      "description": "A standalone grammar declension/conjugation table",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "cols": { "type": "array" },
+        "rows": { "type": "array" },
+        "cells": { "type": "string" },
+        "theme": { "type": "string" }
+      },
+      "required": ["id", "userId", "title", "cols", "rows", "cells"]
     }
   },
   "firestore": {
@@ -49,6 +65,10 @@
     "/sets/{setId}/terms/{termId}": {
       "schema": "term",
       "description": "Terms within a set"
+    },
+    "/grammarTables/{tableId}": {
+      "schema": "grammarTable",
+      "description": "Standalone grammar tables"
     }
   }
 }

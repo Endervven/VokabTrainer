@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, signInWithPopup, Auth } from 'firebase/auth';
-import { getFirestore, collection, addDoc, getDocs, doc, updateDoc, deleteDoc, query, where, getDoc } from 'firebase/firestore';
+import { getFirestore, collection, addDoc, getDocs, doc, updateDoc, deleteDoc, query, where, getDoc, setDoc } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
@@ -70,7 +70,13 @@ export const getVocabularySets = async (userId: string) => {
   try {
     const q = query(collection(db, 'sets'), where('userId', '==', userId));
     const querySnapshot = await getDocs(q);
-    return querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    return querySnapshot.docs.map(doc => {
+      const data = doc.data();
+      if (data.grammarTables && Array.isArray(data.grammarTables)) {
+        data.grammarTables = data.grammarTables.map(deserializeTable);
+      }
+      return { id: doc.id, ...data };
+    });
  } catch (e) {
     handleFirestoreError(e, OperationType.LIST, 'sets');
  }
@@ -104,6 +110,84 @@ export const renameVocabularySet = async (setId: string, title: string) => {
     } catch (e) {
         handleFirestoreError(e, OperationType.UPDATE, `sets/${setId}`);
     }
+};
+
+// Helper to serialize GrammarTable cells to bypass Firestore "no nested arrays" restriction
+export const serializeTable = (table: any) => {
+  if (!table) return table;
+  return {
+    ...table,
+    cells: Array.isArray(table.cells) ? JSON.stringify(table.cells) : (table.cells || "[]")
+  };
+};
+
+// Helper to deserialize GrammarTable cells upon retrieval from Firestore
+export const deserializeTable = (table: any) => {
+  if (!table) return table;
+  let cellsParsed = [];
+  if (typeof table.cells === 'string') {
+    try {
+      cellsParsed = JSON.parse(table.cells);
+    } catch (e) {
+      console.error("Failed to parse cells JSON string:", e, table.cells);
+      // Fallback in case of parse failure
+      cellsParsed = [];
+    }
+  } else if (Array.isArray(table.cells)) {
+    cellsParsed = table.cells;
+  }
+  return {
+    ...table,
+    cells: cellsParsed
+  };
+};
+
+export const updateGrammarTables = async (setId: string, tables: any[]) => {
+  try {
+    const serialized = (tables || []).map(serializeTable);
+    await updateDoc(doc(db, 'sets', setId), { grammarTables: serialized });
+  } catch (e) {
+    handleFirestoreError(e, OperationType.UPDATE, `sets/${setId}`);
+  }
+};
+
+export const addStandaloneGrammarTable = async (userId: string, data: any) => {
+  try {
+    const serialized = serializeTable(data);
+    return await addDoc(collection(db, 'grammarTables'), { userId, ...serialized });
+  } catch (e) {
+    handleFirestoreError(e, OperationType.CREATE, 'grammarTables');
+  }
+};
+
+export const getStandaloneGrammarTables = async (userId: string) => {
+  try {
+    const q = query(collection(db, 'grammarTables'), where('userId', '==', userId));
+    const querySnapshot = await getDocs(q);
+    return querySnapshot.docs.map(docSnapshot => {
+      const data = docSnapshot.data();
+      return { id: docSnapshot.id, ...deserializeTable(data) };
+    });
+  } catch (e) {
+    handleFirestoreError(e, OperationType.LIST, 'grammarTables');
+  }
+};
+
+export const updateStandaloneGrammarTableDoc = async (tableId: string, data: any) => {
+  try {
+    const serialized = serializeTable(data);
+    await setDoc(doc(db, 'grammarTables', tableId), serialized, { merge: true });
+  } catch (e) {
+    handleFirestoreError(e, OperationType.WRITE, `grammarTables/${tableId}`);
+  }
+};
+
+export const deleteStandaloneGrammarTable = async (tableId: string) => {
+  try {
+    await deleteDoc(doc(db, 'grammarTables', tableId));
+  } catch (e) {
+    handleFirestoreError(e, OperationType.DELETE, `grammarTables/${tableId}`);
+  }
 };
 
 export const deleteVocabularySet = async (setId: string) => {

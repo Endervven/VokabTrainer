@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import { Flame, Award, Target, Sparkles, Printer, Lock } from 'lucide-react';
-import RicoMascot2D from './RicoMascot2D';
+import RicoMascot2D from '../ui/RicoMascot2D';
 
 function StarryBackground() {
     const [stars, setStars] = useState<{ id: number; x: number; y: number; size: number; delay: number; duration: number }[]>([]);

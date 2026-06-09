@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { addVocabularySet, addTerm } from '../services/firebaseService';
+import { addVocabularySet, addTerm } from '../../services/firebaseService';
 import { motion } from 'motion/react';
 
 export default function CreateSet({ userId, onCreated, onCancel }: { userId: string, onCreated: () => void, onCancel: () => void }) {

@@ -1,25 +1,36 @@
-import { useState } from 'react';
-import FlashcardMode from './FlashcardMode';
-import TypingMode from './TypingMode';
-import MCQMode from './MCQMode';
-import MatchMode from './MatchMode';
-import { BookOpen, Brain, Keyboard, List, CheckCircle2, Trash2, Edit2, Maximize, Minimize, Sparkles, AlertCircle, Zap, Volume2, Star, Save, Plus } from 'lucide-react';
-import { updateTermStatus, deleteTerm, editTerm, renameVocabularySet, addTerm } from '../services/firebaseService';
+import { useState, useMemo, useEffect } from 'react';
+import FlashcardMode from '../study/FlashcardMode';
+import TypingMode from '../study/TypingMode';
+import MCQMode from '../study/MCQMode';
+import MatchMode from '../study/MatchMode';
+import GrammarTables from '../grammar/GrammarTables';
+import { BookOpen, Brain, Keyboard, List, CheckCircle2, Trash2, Edit2, Maximize, Minimize, Sparkles, AlertCircle, Zap, Volume2, VolumeX, Star, Save, Plus, Table } from 'lucide-react';
+import { updateTermStatus, deleteTerm, editTerm, renameVocabularySet, addTerm, updateGrammarTables } from '../../services/firebaseService';
 import { motion, AnimatePresence } from 'motion/react';
-import LearningBackground from './LearningBackground';
-import RicoMascot2D from './RicoMascot2D';
-import { GoogleGenAI, Type } from "@google/genai";
-
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || "" });
+import LearningBackground from '../ui/LearningBackground';
+import RicoMascot2D from '../ui/RicoMascot2D';
+import { apiClient } from '../../services/apiClient';
+import { audio } from '../../services/audioService';
+import { sortTermsByWeakness } from '../../services/studyService';
 
 export default function SetView({ set: initialSet, vocab: initialVocab, onBack }: { set: any, vocab: any[], onBack: () => void }) {
-  const [activeTab, setActiveTab] = useState<'view' | 'flashcard' | 'typing' | 'mcq' | 'match'>('view');
+  const [activeTab, setActiveTab] = useState<'view' | 'flashcard' | 'typing' | 'mcq' | 'match' | 'tables'>('view');
   const [set, setSet] = useState(initialSet);
   const [vocab, setVocab] = useState(initialVocab);
+
+  // Synchronize dynamic initial props to local states on update (important for async loading & page reloads)
+  useEffect(() => {
+    setSet(initialSet);
+  }, [initialSet]);
+
+  useEffect(() => {
+    setVocab(initialVocab);
+  }, [initialVocab]);
   const [editingSetTitle, setEditingSetTitle] = useState(false);
   const [newSetTitle, setNewSetTitle] = useState(set.title);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isEnhancing, setIsEnhancing] = useState(false);
+  const [isMuted, setIsMuted] = useState(audio.getMuted());
 
   // Advanced features: Star, quick inline add, inline edit, vocabulary filters and details
   const [starredIds, setStarredIds] = useState<string[]>(() => {
@@ -131,30 +142,8 @@ export default function SetView({ set: initialSet, vocab: initialVocab, onBack }
   const enhanceSetWithAI = async () => {
     setIsEnhancing(true);
     try {
-        const response = await ai.models.generateContent({
-            model: "gemini-3-flash-preview",
-            contents: [{ text: `Enhance these vocabulary terms. Make definitions clearer, add synonyms if appropriate. Return JSON. Terms: ${JSON.stringify(vocab.map(v => ({id: v.id, term: v.term, definition: v.definition})))}` }],
-            config: {
-                responseMimeType: "application/json",
-                responseSchema: {
-                    type: Type.OBJECT,
-                    properties: {
-                        terms: {
-                            type: Type.ARRAY,
-                            items: {
-                                type: Type.OBJECT,
-                                properties: {
-                                    id: { type: Type.STRING },
-                                    term: { type: Type.STRING },
-                                    definition: { type: Type.STRING }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        });
-        const data = JSON.parse(response.text || "{}");
+        const formattedTerms = vocab.map(v => ({ id: v.id, term: v.term, definition: v.definition }));
+        const data = await apiClient.enhanceSet(formattedTerms);
         if (data.terms) {
             setVocab(v => v.map(item => {
                 const updated = data.terms.find((t: any) => t.id === item.id);
@@ -170,11 +159,8 @@ export default function SetView({ set: initialSet, vocab: initialVocab, onBack }
 
   const explainTermWithAI = async (item: any) => {
     try {
-        const response = await ai.models.generateContent({
-            model: "gemini-3-flash-preview",
-            contents: [{ text: `Explain the Latin word "${item.term}" (definition: "${item.definition}") in a pedagogical way, perhaps adding context or examples.` }]
-        });
-        alert(response.text);
+        const text = await apiClient.explainTerm(item.term, item.definition);
+        alert(text);
     } catch (e) {
         console.error("Explanation failed:", e);
     }
@@ -182,25 +168,42 @@ export default function SetView({ set: initialSet, vocab: initialVocab, onBack }
 
   const progress = Math.round((vocab.filter(i => i.srsData?.isKnown).length / vocab.length) * 100) || 0;
   
-  const getOrderedVocab = (v: any[]) => {
-      const termsWithSRS = v.filter(item => item.srsData?.nextReview);
-      if (termsWithSRS.length >= v.length * 0.2 && v.length >= 5) {
-          return [...v].sort((a, b) => 
-              (new Date(a.srsData?.nextReview || 0).getTime()) - (new Date(b.srsData?.nextReview || 0).getTime())
-          );
-      }
-      return [...v].sort(() => Math.random() - 0.5);
-  };
-
-  const displayVocab = getOrderedVocab(vocab);
+  const displayVocab = useMemo(() => {
+      return sortTermsByWeakness(vocab);
+  }, [activeTab, set.id]);
 
   return (
     <div className="w-full">
         <div className='flex justify-between items-center mb-6'>
             <button onClick={onBack} className="text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-zinc-100">&larr; Back to Dashboard</button>
-            <button onClick={toggleFullscreen} className='text-slate-500 dark:text-zinc-400 p-2 bg-slate-100 dark:bg-zinc-800 rounded-xl hover:bg-slate-200 dark:hover:bg-zinc-700'>
-                {isFullscreen ? <Minimize size={20}/> : <Maximize size={20}/>}
-            </button>
+            <div className="flex gap-2">
+                <button 
+                    onClick={() => {
+                        const nextMuted = audio.toggleMute();
+                        setIsMuted(nextMuted);
+                        if (!nextMuted) {
+                            audio.playSuccess();
+                        }
+                    }} 
+                    className="text-slate-500 dark:text-zinc-400 p-2 px-3 bg-slate-100 dark:bg-zinc-800 rounded-xl hover:bg-slate-200 dark:hover:bg-zinc-700 font-semibold flex items-center gap-1.5 text-xs shadow-sm"
+                    title={isMuted ? "Sound einschalten" : "Sound stummschalten"}
+                >
+                    {isMuted ? (
+                        <>
+                            <VolumeX size={20} className="text-rose-500" />
+                            <span>Stumm</span>
+                        </>
+                    ) : (
+                        <>
+                            <Volume2 size={20} className="text-emerald-500" />
+                            <span>Ton An</span>
+                        </>
+                    )}
+                </button>
+                <button onClick={toggleFullscreen} className='text-slate-500 dark:text-zinc-400 p-2 bg-slate-100 dark:bg-zinc-800 rounded-xl hover:bg-slate-200 dark:hover:bg-zinc-700'>
+                    {isFullscreen ? <Minimize size={20}/> : <Maximize size={20}/>}
+                </button>
+            </div>
         </div>
         <div className="flex justify-between items-center mb-8 bg-white dark:bg-zinc-900 p-6 rounded-3xl border border-slate-100 dark:border-zinc-800 shadow-sm">
             {editingSetTitle ? (
@@ -227,6 +230,51 @@ export default function SetView({ set: initialSet, vocab: initialVocab, onBack }
                 </div>
             </div>
         </div>
+
+        {/* Statistics Dashboard Row */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
+            <div className="bg-white dark:bg-zinc-900 p-5 rounded-3xl border border-slate-100 dark:border-zinc-800 shadow-sm flex items-center gap-4">
+                <div className="p-3 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 rounded-2xl shrink-0">
+                    <List size={22} />
+                </div>
+                <div>
+                    <div className="text-xl font-extrabold">{vocab.length}</div>
+                    <div className="text-[10px] text-slate-400 dark:text-zinc-550 font-black uppercase tracking-wide">Vokabeln</div>
+                </div>
+            </div>
+            
+            <div className="bg-white dark:bg-zinc-900 p-5 rounded-3xl border border-slate-100 dark:border-zinc-800 shadow-sm flex items-center gap-4">
+                <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 rounded-2xl shrink-0">
+                    <CheckCircle2 size={22} />
+                </div>
+                <div>
+                    <div className="text-xl font-extrabold">{vocab.filter(i => i.srsData?.isKnown).length}</div>
+                    <div className="text-[10px] text-slate-400 dark:text-zinc-550 font-black uppercase tracking-wide">Gelernt</div>
+                </div>
+            </div>
+
+            <div className="bg-white dark:bg-zinc-900 p-5 rounded-3xl border border-slate-100 dark:border-zinc-800 shadow-sm flex items-center gap-4 animate-fade-in">
+                <div className="p-3 bg-amber-50 dark:bg-amber-955/40 text-amber-600 dark:text-amber-400 rounded-2xl shrink-0">
+                    <Zap size={22} className={vocab.filter(item => item.srsData?.nextReview && new Date(item.srsData.nextReview).getTime() <= Date.now()).length > 0 ? "animate-pulse text-amber-500" : ""} />
+                </div>
+                <div>
+                    <div className="text-xl font-extrabold">
+                        {vocab.filter(item => item.srsData?.nextReview && new Date(item.srsData.nextReview).getTime() <= Date.now()).length}
+                    </div>
+                    <div className="text-[10px] text-slate-400 dark:text-zinc-550 font-black uppercase tracking-wide">Fällig (SRS)</div>
+                </div>
+            </div>
+
+            <div className="bg-white dark:bg-zinc-900 p-5 rounded-3xl border border-slate-100 dark:border-zinc-800 shadow-sm flex items-center gap-4">
+                <div className="p-3 bg-yellow-50 dark:bg-yellow-950/40 text-yellow-600 dark:text-yellow-400 rounded-2xl shrink-0">
+                    <Star size={22} />
+                </div>
+                <div>
+                    <div className="text-xl font-extrabold">{starredIds.length}</div>
+                    <div className="text-[10px] text-slate-400 dark:text-zinc-550 font-black uppercase tracking-wide">Markiert</div>
+                </div>
+            </div>
+        </div>
         
         <div className="flex flex-wrap gap-4 mb-8 overflow-x-auto pb-2 scrollbar-none">
             {[
@@ -235,6 +283,7 @@ export default function SetView({ set: initialSet, vocab: initialVocab, onBack }
                 { id: 'typing', label: 'Tipp-Training', icon: Keyboard },
                 { id: 'mcq', label: 'Rapid Quiz', icon: Brain },
                 { id: 'match', label: 'Blitz-Match', icon: Zap },
+                { id: 'tables', label: 'Grammatik-Tabellen', icon: Table },
             ].map(tab => (
                 <motion.button 
                     whileHover={{scale: 1.03, y: -2}}
@@ -453,10 +502,26 @@ export default function SetView({ set: initialSet, vocab: initialVocab, onBack }
                     )}
                 </motion.div>
             )}
+            {activeTab !== 'view' && activeTab !== 'tables' && (
+                <div className="mb-6 p-4 bg-indigo-50/80 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-900/30 rounded-2xl flex items-center gap-3 text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                    <Sparkles size={16} className="text-indigo-500 shrink-0" />
+                    <span>Lern-Fokus: Deine schwächeren und fälligen Vokabeln wurden für diese Session automatisch zuerst eingeplant! 🎯</span>
+                </div>
+            )}
             {activeTab === 'flashcard' && <FlashcardMode vocab={displayVocab} onReviewTerm={reviewTerm} />}
             {activeTab === 'typing' && <TypingMode vocab={displayVocab} onReviewTerm={reviewTerm} />}
             {activeTab === 'mcq' && <MCQMode vocab={displayVocab} onReviewTerm={reviewTerm} />}
             {activeTab === 'match' && <MatchMode vocab={displayVocab} />}
+            {activeTab === 'tables' && (
+                <GrammarTables 
+                    setId={set.id} 
+                    tables={set.grammarTables || []} 
+                    onTablesUpdate={async (nextTables) => {
+                        await updateGrammarTables(set.id, nextTables);
+                        setSet({ ...set, grammarTables: nextTables });
+                    }} 
+                />
+            )}
             </motion.div>
             </AnimatePresence>
         </motion.div>

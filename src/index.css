@@ -14,3 +14,44 @@
     @apply bg-zinc-900/40 backdrop-blur-2xl border border-zinc-700/30 shadow-[0_8px_32px_0_rgba(0,0,0,0.37)] rounded-3xl transition-colors duration-300;
   }
 }
+
+/* --- ECO-MODUS (HIGH PERFORMANCE) OVERRIDES FOR WEAK DEVICES & OLD TABLETS --- */
+.high-perf-active,
+.high-perf-active * {
+  /* Stop all ongoing rendering loops & continuous redraw paint-ticks */
+  transition: none !important;
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+  animation: none !important;
+  animation-duration: 0s !important;
+  animation-delay: 0s !important;
+  /* Disable expensive GPU blurred operations */
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+
+/* Bypass costly CSS glassmorphism (backdrop filter blending) entirely */
+.high-perf-active .glass {
+  background-color: #ffffff !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+  border-color: rgba(226, 232, 240, 0.8) !important; /* solid light border */
+}
+
+.dark .high-perf-active .glass {
+  background-color: #18181b !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+  border-color: rgba(63, 63, 70, 0.6) !important; /* solid dark border */
+}
+
+/* Disable interactive hover scale/transform calculations to improve frame response time */
+.high-perf-active button:hover,
+.high-perf-active [whileHover]:hover,
+.high-perf-active a:hover {
+  transform: none !important;
+  scale: 1 !important;
+}
+
